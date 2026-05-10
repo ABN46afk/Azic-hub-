@@ -1,0 +1,985 @@
+local WindUI = loadstring(game:HttpGet("https://raw.githubusercontent.com/Footagesus/WindUI/main/dist/main.lua"))()
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local Camera = workspace.CurrentCamera
+local LocalPlayer = Players.LocalPlayer
+local UserInputService = game:GetService("UserInputService")
+local Lighting = game:GetService("Lighting")
+
+--// ERWEITERTE SETTINGS
+local Aimlock = false
+local FOV = 120
+local TargetPart = "Head"
+local Smoothness = 0.1
+local AimKey = Enum.KeyCode.E
+local ESPEnabled = false
+local SkysEnabled = false
+local TracersEnabled = false
+local BoxESPEnabled = false
+local NameESPEnabled = false
+local HealthESPEnabled = false
+local TeamCheckEnabled = true
+local WallCheckEnabled = true
+local TriggerBotEnabled = false
+local TriggerBotDelay = 0.1
+local SilentAimEnabled = false
+local PredictionEnabled = false
+local PredictionAmount = 0.165
+local FOVVisible = true
+local WhitelistedPlayers = {} -- New: Table to store whitelisted player names
+
+local SkyboxIds = {
+    "rbxassetid://153282822",  -- Sunset
+    "rbxassetid://153282823",  -- Night
+    "rbxassetid://153282824",  -- Space
+    "rbxassetid://153282825",  -- Purple Galaxy
+    "rbxassetid://153282826",  -- Blue Galaxy
+    "rbxassetid://153282827",  -- Red Galaxy
+    "rbxassetid://153282828",  -- Green Galaxy
+    "rbxassetid://153282829",  -- Orange Galaxy
+    "rbxassetid://153282830",  -- Pink Galaxy
+    "rbxassetid://153282831",  -- Yellow Galaxy
+    "rbxassetid://3103176629", -- Custom Sky 1
+    "rbxassetid://3103176630", -- Custom Sky 2
+    "rbxassetid://3103176631", -- Custom Sky 3
+    "rbxassetid://3103176632", -- Custom Sky 4
+    "rbxassetid://3103176633", -- Custom Sky 5
+}
+
+local CurrentSkyIndex = 1
+local ESPBoxes = {}
+local ESPNames = {}
+local ESPHealth = {}
+local Tracers = {}
+local ChamsEnabled = false
+local Chams = {}
+
+--// WINDOW ERWEITERT
+local Window = WindUI:CreateWindow({
+    Title = "Azic Hub",
+    Icon = "Karategi",
+    Author = "by BROS GANG ",
+    Folder = "AZIC",
+    Size = UDim2.fromOffset(620, 550),
+    Transparent = true,
+    Theme = "Dark",
+})
+
+local AimTab = Window:Tab({
+    Title = "Aimlock",
+    Icon = "crosshair"
+})
+
+local ESPTab = Window:Tab({
+    Title = "ESP",
+    Icon = "eye"
+})
+
+local SkyTab = Window:Tab({
+    Title = "Skys",
+    Icon = "sun"
+})
+
+local VisualTab = Window:Tab({
+    Title = "Visuals",
+    Icon = "monitor"
+})
+
+local MiscTab = Window:Tab({
+    Title = "Misc",
+    Icon = "settings"
+})
+
+local WhitelistTab = Window:Tab({ -- New: Whitelist Tab
+    Title = "Whitelist",
+    Icon = "users"
+})
+
+--// FOV CIRCLE MIT FARBOPTIONEN
+local Circle = Drawing.new("Circle")
+Circle.Visible = FOVVisible
+Circle.Color = Color3.fromRGB(255, 255, 255)
+Circle.Thickness = 2
+Circle.NumSides = 100
+Circle.Filled = false
+Circle.Transparency = 1
+Circle.Radius = FOV
+
+local FOVColor = Color3.fromRGB(255, 255, 255)
+
+--// FOV UPDATE LOOP
+RunService.RenderStepped:Connect(function()
+    Circle.Position = Vector2.new(
+        Camera.ViewportSize.X / 2,
+        Camera.ViewportSize.Y / 2
+    )
+    Circle.Radius = FOV
+    Circle.Color = FOVColor
+    Circle.Visible = FOVVisible
+end)
+
+--// ERWEITERTER WALL CHECK
+local function IsVisible(Target)
+    if not WallCheckEnabled then return true end
+    
+    local Origin = Camera.CFrame.Position
+    local Direction = (Target.Position - Origin).Unit * 5000
+
+    local Params = RaycastParams.new()
+    Params.FilterType = Enum.RaycastFilterType.Blacklist
+    Params.FilterDescendantsInstances = {LocalPlayer.Character}
+    Params.IgnoreWater = true
+
+    local Result = workspace:Raycast(Origin, Direction, Params)
+    if Result then
+        return Result.Instance:IsDescendantOf(Target.Parent)
+    end
+    return true
+end
+
+-- New: Function to check if a player is whitelisted
+local function IsWhitelisted(player)
+    return WhitelistedPlayers[player.Name] ~= nil
+end
+
+--// TEAM CHECK (Modified to include Whitelist)
+local function IsEnemy(player)
+    if IsWhitelisted(player) then return false end -- If whitelisted, not an enemy
+    if not TeamCheckEnabled then return true end
+    
+    if LocalPlayer.Team and player.Team then
+        return LocalPlayer.Team ~= player.Team
+    end
+    return true
+end
+
+--// ERWEITERTER GET CLOSEST
+local function GetClosestPlayer()
+    local Closest = nil
+    local Shortest = math.huge
+
+    for _, Player in pairs(Players:GetPlayers()) do
+        if Player ~= LocalPlayer
+            and Player.Character
+            and Player.Character:FindFirstChild(TargetPart)
+            and Player.Character:FindFirstChild("Humanoid")
+            and Player.Character.Humanoid.Health > 0
+            and IsEnemy(Player) then -- Now includes whitelist check
+
+            local Part = Player.Character[TargetPart]
+            
+            if IsVisible(Part) then
+                local Pos, Visible = Camera:WorldToViewportPoint(Part.Position)
+                if Visible then
+                    local Distance = (Vector2.new(Pos.X, Pos.Y) - Vector2.new(Camera.ViewportSize.X/2, Camera.ViewportSize.Y/2)).Magnitude
+                    if Distance <= FOV and Distance < Shortest then
+                        Shortest = Distance
+                        Closest = Part
+                    end
+                end
+            end
+        end
+    end
+
+    return Closest
+end
+
+--// SMOOTH AIMLOCK
+local function SmoothAim(targetPos)
+    local currentPos = Camera.CFrame.Position
+    local targetCFrame = CFrame.new(currentPos, targetPos)
+    local currentCFrame = Camera.CFrame
+    
+    return currentCFrame:Lerp(targetCFrame, Smoothness)
+end
+
+--// SILENT AIM FUNKTION (Revised)
+local oldNamecall
+local function SetupSilentAim()
+    if SilentAimEnabled then
+        oldNamecall = hookmetamethod(game, "__namecall", function(self, ...)
+            local method = getnamecallmethod()
+            local args = {...}
+            
+            -- Target common raycasting methods for weapon hit detection
+            if method == "FindPartOnRayWithIgnoreList" or method == "FindPartOnRay" then
+                local target = GetClosestPlayer()
+                if target and Aimlock then -- Silent aim works when Aimlock is enabled
+                    local origin = Camera.CFrame.Position
+                    local direction = (target.Position - origin).Unit
+                    
+                    if PredictionEnabled then
+                        local character = target.Parent
+                        local humanoidRoot = character:FindFirstChild("HumanoidRootPart")
+                        if humanoidRoot then
+                            local velocity = humanoidRoot.Velocity
+                            direction = (target.Position + (velocity * PredictionAmount) - origin).Unit
+                        end
+                    end
+                    
+                    -- Simulate a hit on the target part
+                    -- Returns (BasePart, Vector3, Vector3, Enum.Material)
+                    return target, target.Position, direction, Enum.Material.Flesh -- Assuming target is a BasePart
+                end
+            -- If the game uses workspace:Raycast for hit detection, this part might be needed,
+            -- but mocking RaycastResult is more complex and often not necessary for silent aim.
+            -- The above FindPartOnRay methods are more common targets.
+            --[[
+            elseif method == "Raycast" then
+                local target = GetClosestPlayer()
+                if target and Aimlock then
+                    local origin = Camera.CFrame.Position
+                    local direction = (target.Position - origin).Unit
+                    if PredictionEnabled then
+                        local character = target.Parent
+                        local humanoidRoot = character:FindFirstChild("HumanoidRootPart")
+                        if humanoidRoot then
+                            local velocity = humanoidRoot.Velocity
+                            direction = (target.Position + (velocity * PredictionAmount) - origin).Unit
+                        end
+                    end
+                    local dummyResult = {
+                        Instance = target,
+                        Position = target.Position,
+                        Normal = direction,
+                        Material = Enum.Material.Flesh,
+                        Distance = (target.Position - origin).Magnitude
+                    }
+                    setmetatable(dummyResult, {
+                        __index = function(t, k)
+                            if k == "IsA" then return function(_, class) return class == "RaycastResult" end end
+                            return rawget(t, k)
+                        end
+                    })
+                    return dummyResult
+                end
+            ]]
+            end
+            
+            return oldNamecall(self, ...)
+        end)
+    elseif oldNamecall then
+        restorefunction(oldNamecall)
+        oldNamecall = nil
+    end
+end
+
+--// TRIGGERBOT (Revised)
+local lastShot = 0
+local function TriggerBot()
+    if not TriggerBotEnabled then return end
+    
+    local target = GetClosestPlayer()
+    if target and tick() - lastShot > TriggerBotDelay then
+        -- Simulate Mouse1Click
+        -- This assumes 'mouse1click' is a global function provided by the exploit.
+        if mouse1click then -- Check if the function exists
+            mouse1click()
+            lastShot = tick()
+        else
+            -- Fallback or notify user if mouse1click is not available
+            -- print("mouse1click() function not found for TriggerBot. Consider using UserInputService:SimulateKeyPress if available.")
+        end
+    end
+end
+
+--// AIMLOCK LOOP ERWEITERT
+RunService.RenderStepped:Connect(function()
+    if Aimlock then
+        local Target = GetClosestPlayer()
+        if Target then
+            local targetPos = Target.Position
+            
+            if PredictionEnabled then
+                local character = Target.Parent
+                local humanoidRoot = character:FindFirstChild("HumanoidRootPart")
+                if humanoidRoot then
+                    targetPos = targetPos + (humanoidRoot.Velocity * PredictionAmount)
+                end
+            end
+            
+            if Smoothness > 0 then
+                Camera.CFrame = SmoothAim(targetPos)
+            else
+                Camera.CFrame = CFrame.new(Camera.CFrame.Position, targetPos) -- Instant aim
+            end
+        end
+    end
+    
+    TriggerBot()
+end)
+
+--// ESP FUNKTIONEN ERWEITERT
+local function CreateESPBox(player)
+    local box = Drawing.new("Square")
+    box.Visible = false
+    box.Color = Color3.new(1, 0, 0)
+    box.Thickness = 2
+    box.Filled = false
+    return box
+end
+
+local function CreateESPName(player)
+    local text = Drawing.new("Text")
+    text.Visible = false
+    text.Color = Color3.new(1, 1, 1)
+    text.Size = 14
+    text.Center = true
+    text.Outline = true
+    text.Text = player.Name
+    return text
+end
+
+local function CreateESPHealth(player)
+    local text = Drawing.new("Text")
+    text.Visible = false
+    text.Color = Color3.new(0, 1, 0)
+    text.Size = 12
+    text.Center = true
+    text.Outline = true
+    return text
+end
+
+local function CreateTracer(player)
+    local line = Drawing.new("Line")
+    line.Visible = false
+    line.Color = Color3.new(1, 0, 0)
+    line.Thickness = 1
+    return line
+end
+
+local function CreateChams(player)
+    local highlight = Instance.new("Highlight")
+    highlight.Name = "ESPChams"
+    highlight.FillColor = Color3.new(1, 0, 0)
+    highlight.FillTransparency = 0.5
+    highlight.OutlineColor = Color3.new(1, 1, 1)
+    highlight.OutlineTransparency = 0
+    highlight.Parent = player.Character
+    return highlight
+end
+
+--// ERWEITERTE ESP UPDATE FUNKTION
+local function UpdateESP()
+    for player, box in pairs(ESPBoxes) do
+        box.Visible = false
+    end
+    for player, name in pairs(ESPNames) do
+        name.Visible = false
+    end
+    for player, health in pairs(ESPHealth) do
+        health.Visible = false
+    end
+    for player, tracer in pairs(Tracers) do
+        tracer.Visible = false
+    end
+    
+    if not ESPEnabled and not TracersEnabled and not ChamsEnabled then return end -- Added ChamsEnabled check
+    
+    for _, player in pairs(Players:GetPlayers()) do
+        if player ~= LocalPlayer 
+            and player.Character 
+            and player.Character:FindFirstChild("HumanoidRootPart") 
+            and player.Character:FindFirstChild("Humanoid") 
+            and player.Character.Humanoid.Health > 0
+            and IsEnemy(player) then -- Now includes whitelist check
+            
+            local root = player.Character.HumanoidRootPart
+            local humanoid = player.Character.Humanoid
+            local pos, onScreen = Camera:WorldToViewportPoint(root.Position)
+            
+            if onScreen then
+                -- Box ESP
+                if ESPEnabled and BoxESPEnabled then
+                    local box = ESPBoxes[player]
+                    if not box then
+                        box = CreateESPBox(player)
+                        ESPBoxes[player] = box
+                    end
+                    local size = Vector2.new(2000 / pos.Z, 3000 / pos.Z)
+                    box.Size = size
+                    box.Position = Vector2.new(pos.X - size.X/2, pos.Y - size.Y/2)
+                    box.Visible = true
+                    
+                    -- Health based color
+                    local healthPercent = humanoid.Health / humanoid.MaxHealth
+                    box.Color = Color3.new(1 - healthPercent, healthPercent, 0)
+                end
+                
+                -- Name ESP
+                if ESPEnabled and NameESPEnabled then
+                    local name = ESPNames[player]
+                    if not name then
+                        name = CreateESPName(player)
+                        ESPNames[player] = name
+                    end
+                    name.Position = Vector2.new(pos.X, pos.Y - 40)
+                    name.Visible = true
+                end
+                
+                -- Health ESP
+                if ESPEnabled and HealthESPEnabled then
+                    local healthText = ESPHealth[player]
+                    if not healthText then
+                        healthText = CreateESPHealth(player)
+                        ESPHealth[player] = healthText
+                    end
+                    healthText.Text = math.floor(humanoid.Health) .. "/" .. math.floor(humanoid.MaxHealth)
+                    healthText.Position = Vector2.new(pos.X, pos.Y - 25)
+                    
+                    -- Health based color
+                    local healthPercent = humanoid.Health / humanoid.MaxHealth
+                    healthText.Color = Color3.new(1 - healthPercent, healthPercent, 0)
+                    healthText.Visible = true
+                end
+                
+                -- Tracers
+                if TracersEnabled then
+                    local tracer = Tracers[player]
+                    if not tracer then
+                        tracer = CreateTracer(player)
+                        Tracers[player] = tracer
+                    end
+                    tracer.From = Vector2.new(Camera.ViewportSize.X/2, Camera.ViewportSize.Y)
+                    tracer.To = Vector2.new(pos.X, pos.Y)
+                    tracer.Visible = true
+                end
+                
+                -- Chams
+                if ChamsEnabled then
+                    local cham = Chams[player]
+                    if not cham then
+                        cham = CreateChams(player)
+                        Chams[player] = cham
+                    end
+                    cham.Enabled = true
+                    local healthPercent = humanoid.Health / humanoid.MaxHealth
+                    cham.FillColor = Color3.new(1 - healthPercent, healthPercent, 0)
+                end
+            else
+                -- Hide off-screen ESP
+                if ESPBoxes[player] then ESPBoxes[player].Visible = false end
+                if ESPNames[player] then ESPNames[player].Visible = false end
+                if ESPHealth[player] then ESPHealth[player].Visible = false end
+                if Tracers[player] then Tracers[player].Visible = false end
+                if Chams[player] then Chams[player].Enabled = false end
+            end
+        else
+            -- Hide if player is invalid or whitelisted
+            if ESPBoxes[player] then ESPBoxes[player].Visible = false end
+            if ESPNames[player] then ESPNames[player].Visible = false end
+            if ESPHealth[player] then ESPHealth[player].Visible = false end
+            if Tracers[player] then Tracers[player].Visible = false end
+            if Chams[player] then Chams[player]:Destroy() Chams[player] = nil end
+        end
+    end
+end
+
+--// SKYBOX FUNKTIONEN (Revised)
+local function SetSkybox(id)
+    -- Remove old custom skyboxes first
+    for _, v in pairs(Lighting:GetChildren()) do
+        if v:IsA("Sky") and v.Name == "CustomSkybox" then -- Only remove our custom skybox
+            v:Destroy()
+        end
+    end
+
+    local sky = Instance.new("Sky")
+    sky.Name = "CustomSkybox" -- Give it a name to identify it later
+    sky.Parent = Lighting
+    
+    sky.SkyboxBk = id
+    sky.SkyboxDn = id
+    sky.SkyboxFt = id
+    sky.SkyboxLf = id
+    sky.SkyboxRt = id
+    sky.SkyboxUp = id
+end
+
+local function CycleSkybox(forward)
+    if forward then
+        CurrentSkyIndex = CurrentSkyIndex + 1
+        if CurrentSkyIndex > #SkyboxIds then
+            CurrentSkyIndex = 1
+        end
+    else
+        CurrentSkyIndex = CurrentSkyIndex - 1
+        if CurrentSkyIndex < 1 then
+            CurrentSkyIndex = #SkyboxIds
+        end
+    end
+    SetSkybox(SkyboxIds[CurrentSkyIndex])
+end
+
+--// HOTKEY SYSTEM
+UserInputService.InputBegan:Connect(function(input)
+    if input.KeyCode == AimKey then
+        Aimlock = not Aimlock
+        WindUI:Notify({
+            Title = "Aimlock",
+            Content = "Aimlock " .. (Aimlock and "Enabled" or "Disabled"),
+            Duration = 2
+        })
+    end
+    
+    if input.KeyCode == Enum.KeyCode.Insert then
+        Window:Toggle()
+    end
+end)
+
+--// ESP UPDATE LOOP
+RunService.RenderStepped:Connect(UpdateESP)
+
+--// CLEANUP FUNCTION
+local function CleanupESP()
+    for _, box in pairs(ESPBoxes) do
+        box:Remove()
+    end
+    for _, name in pairs(ESPNames) do
+        name:Remove()
+    end
+    for _, health in pairs(ESPHealth) do
+        health:Remove()
+    end
+    for _, tracer in pairs(Tracers) do
+        tracer:Remove()
+    end
+    for _, cham in pairs(Chams) do
+        cham:Destroy()
+    end
+    ESPBoxes = {}
+    ESPNames = {}
+    ESPHealth = {}
+    Tracers = {}
+    Chams = {}
+end
+
+--// PLAYER REMOVAL CLEANUP
+Players.PlayerRemoving:Connect(function(player)
+    if ESPBoxes[player] then ESPBoxes[player]:Remove() ESPBoxes[player] = nil end
+    if ESPNames[player] then ESPNames[player]:Remove() ESPNames[player] = nil end
+    if ESPHealth[player] then ESPHealth[player]:Remove() ESPHealth[player] = nil end
+    if Tracers[player] then Tracers[player]:Remove() Tracers[player] = nil end
+    if Chams[player] then Chams[player]:Destroy() Chams[player] = nil end
+end)
+
+--// UI ELEMENTE ERWEITERT
+
+-- AIMLOCK TAB
+AimTab:Toggle({
+    Title = "Aimlock",
+    Value = false,
+    Callback = function(v)
+        Aimlock = v
+    end
+})
+
+AimTab:Slider({
+    Title = "FOV Size",
+    Value = {
+        Min = 10,
+        Max = 500,
+        Default = 120,
+    },
+    Callback = function(v)
+        FOV = v
+    end
+})
+
+AimTab:Slider({
+    Title = "Smoothness",
+    Value = {
+        Min = 0,
+        Max = 1,
+        Default = 0.1,
+        Decimals = 2,
+    },
+    Callback = function(v)
+        Smoothness = v
+    end
+})
+
+AimTab:Slider({
+    Title = "Prediction",
+    Value = {
+        Min = 0,
+        Max = 0.5,
+        Default = 0.165,
+        Decimals = 3,
+    },
+    Callback = function(v)
+        PredictionAmount = v
+    end
+})
+
+AimTab:Dropdown({
+    Title = "Target Part",
+    Values = {"Head", "HumanoidRootPart", "Torso"},
+    Value = "Head",
+    Callback = function(v)
+        TargetPart = v
+    end
+})
+
+AimTab:Keybind({
+    Title = "Aimlock Key",
+    Value = AimKey,
+    Callback = function(v)
+        AimKey = v
+    end
+})
+
+AimTab:Toggle({
+    Title = "Show FOV Circle",
+    Value = true,
+    Callback = function(v)
+        FOVVisible = v
+    end
+})
+
+AimTab:Toggle({
+    Title = "Team Check",
+    Value = true,
+    Callback = function(v)
+        TeamCheckEnabled = v
+    end
+})
+
+AimTab:Toggle({
+    Title = "Wall Check",
+    Value = true,
+    Callback = function(v)
+        WallCheckEnabled = v
+    end
+})
+
+AimTab:Toggle({
+    Title = "Silent Aim",
+    Value = false,
+    Callback = function(v)
+        SilentAimEnabled = v
+        SetupSilentAim()
+    end
+})
+
+AimTab:Toggle({
+    Title = "Prediction",
+    Value = false,
+    Callback = function(v)
+        PredictionEnabled = v
+    end
+})
+
+AimTab:Toggle({
+    Title = "Trigger Bot",
+    Value = false,
+    Callback = function(v)
+        TriggerBotEnabled = v
+    end
+})
+
+AimTab:Slider({
+    Title = "Trigger Delay",
+    Value = {
+        Min = 0.01,
+        Max = 1,
+        Default = 0.1,
+        Decimals = 2,
+    },
+    Callback = function(v)
+        TriggerBotDelay = v
+    end
+})
+
+-- ESP TAB
+ESPTab:Toggle({
+    Title = "Enable ESP",
+    Value = false,
+    Callback = function(v)
+        ESPEnabled = v
+        if not v then
+            CleanupESP()
+        end
+    end
+})
+
+ESPTab:Toggle({
+    Title = "Box ESP",
+    Value = false,
+    Callback = function(v)
+        BoxESPEnabled = v
+    end
+})
+
+ESPTab:Toggle({
+    Title = "Name ESP",
+    Value = false,
+    Callback = function(v)
+        NameESPEnabled = v
+    end
+})
+
+ESPTab:Toggle({
+    Title = "Health ESP",
+    Value = false,
+    Callback = function(v)
+        HealthESPEnabled = v
+    end
+})
+
+ESPTab:Toggle({
+    Title = "Tracers",
+    Value = false,
+    Callback = function(v)
+        TracersEnabled = v
+    end
+})
+
+ESPTab:Toggle({
+    Title = "Chams",
+    Value = false,
+    Callback = function(v)
+        ChamsEnabled = v
+        if not v then
+            for _, cham in pairs(Chams) do
+                cham:Destroy()
+            end
+            Chams = {}
+        end
+    end
+})
+
+-- SKY TAB
+SkyTab:Toggle({
+    Title = "Enable Skys",
+    Value = false,
+    Callback = function(v)
+        SkysEnabled = v
+        if v then
+            SetSkybox(SkyboxIds[CurrentSkyIndex])
+        else
+            local oldSky = Lighting:FindFirstChild("CustomSkybox")
+            if oldSky then oldSky:Destroy() end
+        end
+    end
+})
+
+SkyTab:Button({
+    Title = "Next Sky",
+    Callback = function()
+        if SkysEnabled then
+            CycleSkybox(true)
+        end
+    end
+})
+
+SkyTab:Button({
+    Title = "Previous Sky",
+    Callback = function()
+        if SkysEnabled then
+            CycleSkybox(false)
+        end
+    end
+})
+
+SkyTab:Dropdown({
+    Title = "Select Sky",
+    Values = {"Sunset", "Night", "Space", "Purple Galaxy", "Blue Galaxy", "Red Galaxy", "Green Galaxy", "Orange Galaxy", "Pink Galaxy", "Yellow Galaxy", "Custom 1", "Custom 2", "Custom 3", "Custom 4", "Custom 5"},
+    Value = "Sunset",
+    Callback = function(v)
+        local indexMap = {
+            ["Sunset"] = 1, ["Night"] = 2, ["Space"] = 3, ["Purple Galaxy"] = 4,
+            ["Blue Galaxy"] = 5, ["Red Galaxy"] = 6, ["Green Galaxy"] = 7,
+            ["Orange Galaxy"] = 8, ["Pink Galaxy"] = 9, ["Yellow Galaxy"] = 10,
+            ["Custom 1"] = 11, ["Custom 2"] = 12, ["Custom 3"] = 13,
+            ["Custom 4"] = 14, ["Custom 5"] = 15
+        }
+        CurrentSkyIndex = indexMap[v]
+        if SkysEnabled then
+            SetSkybox(SkyboxIds[CurrentSkyIndex])
+        end
+    end
+})
+ 
+-- VISUAL TAB
+VisualTab:Colorpicker({
+    Title = "FOV Color",
+    Value = Color3.fromRGB(255, 255, 255),
+    Callback = function(v)
+        FOVColor = v
+    end
+})
+ 
+VisualTab:Toggle({
+    Title = "No Fog",
+    Value = false,
+    Callback = function(v)
+        if v then
+            Lighting.FogEnd = 100000
+        else
+            Lighting.FogEnd = 1000
+        end
+    end
+})
+ 
+VisualTab:Toggle({
+    Title = "Full Bright",
+    Value = false,
+    Callback = function(v)
+        if v then
+            Lighting.Brightness = 2
+            Lighting.GlobalShadows = false
+        else
+            Lighting.Brightness = 1
+            Lighting.GlobalShadows = true
+        end
+    end
+})
+ 
+VisualTab:Slider({
+    Title = "Brightness",
+    Value = {
+        Min = 0,
+        Max = 10,
+        Default = 1,
+        Decimals = 1,
+    },
+    Callback = function(v)
+        Lighting.Brightness = v
+    end
+})
+
+-- New: WHITELIST TAB
+local WhitelistPlayerNameInput = "" -- To store the player name from input
+
+WhitelistTab:TextBox({
+    Title = "Player Name",
+    Placeholder = "Enter player name",
+    Callback = function(v)
+        WhitelistPlayerNameInput = v
+    end
+})
+
+WhitelistTab:Button({
+    Title = "Add to Whitelist",
+    Callback = function()
+        if WhitelistPlayerNameInput ~= "" then
+            WhitelistedPlayers[WhitelistPlayerNameInput] = true
+            WindUI:Notify({
+                Title = "Whitelist",
+                Content = WhitelistPlayerNameInput .. " added to whitelist.",
+                Duration = 2
+            })
+        end
+    end
+})
+
+WhitelistTab:Button({
+    Title = "Remove from Whitelist",
+    Callback = function()
+        if WhitelistPlayerNameInput ~= "" then
+            if WhitelistedPlayers[WhitelistPlayerNameInput] then
+                WhitelistedPlayers[WhitelistPlayerNameInput] = nil
+                WindUI:Notify({
+                    Title = "Whitelist",
+                    Content = WhitelistPlayerNameInput .. " removed from whitelist.",
+                    Duration = 2
+                })
+            else
+                WindUI:Notify({
+                    Title = "Whitelist",
+                    Content = WhitelistPlayerNameInput .. " not found in whitelist.",
+                    Duration = 2
+                })
+            end
+        end
+    end
+})
+
+local function UpdateWhitelistDisplay()
+    local names = {}
+    for name, _ in pairs(WhitelistedPlayers) do
+        table.insert(names, name)
+    end
+    if #names > 0 then
+        WindUI:Notify({
+            Title = "Current Whitelist",
+            Content = "Whitelisted: " .. table.concat(names, ", "),
+            Duration = 5
+        })
+    else
+        WindUI:Notify({
+            Title = "Current Whitelist",
+            Content = "No players whitelisted.",
+            Duration = 2
+        })
+    end
+end
+
+WhitelistTab:Button({
+    Title = "Show Whitelisted Players",
+    Callback = UpdateWhitelistDisplay
+})
+ 
+-- MISC TAB
+MiscTab:Button({
+    Title = "Refresh ESP",
+    Callback = function()
+        CleanupESP()
+        WindUI:Notify({
+            Title = "ESP",
+            Content = "ESP refreshed!",
+            Duration = 2
+        })
+    end
+})
+ 
+MiscTab:Button({
+    Title = "Copy Discord",
+    Callback = function()
+        setclipboard("https://discord.gg/example")
+        WindUI:Notify({
+            Title = "Discord",
+            Content = "Discord link copied!",
+            Duration = 3
+        })
+    end
+})
+ 
+MiscTab:Button({
+    Title = "Unload Script",
+    Callback = function()
+        CleanupESP()
+        Circle:Remove()
+        if oldNamecall then
+            restorefunction(oldNamecall)
+        end
+        Window:Destroy()
+        WindUI:Notify({
+            Title = "Unloaded",
+            Content = "Script unloaded successfully!",
+            Duration = 3
+        })
+    end
+})
+ 
+--// INITIAL NOTIFICATION
+WindUI:Notify({
+    Title = "Loaded Successfully",
+    Content = "Laser Tag Aim Pro v2.0 Loaded!
+Aimlock Key: " .. tostring(AimKey) .. "
+Menu Toggle: Insert",
+    Duration = 6
+})
+ 
+--// AUTO CLEANUP ON GAME LEAVE
+game:GetService("CoreGui").ChildRemoved:Connect(function(child)
+    if child.Name == "WindUI" then
+        CleanupESP()
+        Circle:Remove()
+        if oldNamecall then
+            restorefunction(oldNamecall)
+        end
+    end
+end)
